@@ -94,3 +94,6 @@ did_*_*.err
 *.tar.gz
 *.tgz
 *.7z
+
+# repo-local wandb settings dir
+.wandb_config/

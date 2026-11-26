@@ -6,8 +6,10 @@ opencv-python-headless
 pandas
 Pillow
 scikit-learn
+scipy
 tensorboard
 tensorboardX
 tqdm
 blobfile
 wandb
+pytest
