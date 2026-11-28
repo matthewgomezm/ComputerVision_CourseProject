@@ -97,3 +97,6 @@ did_*_*.err
 
 # datasets
 data/
+
+# repo-local wandb settings dir
+.wandb_config/
