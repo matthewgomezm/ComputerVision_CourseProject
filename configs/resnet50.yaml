@@ -1,0 +1,5 @@
+# Official DID baseline: ImageNet-pretrained ResNet-50.
+#   python -m project.train --config configs/resnet50.yaml branch=dire
+#   python -m project.train --config configs/resnet50.yaml branch=diffrecon
+base: base.yaml
+model: resnet50

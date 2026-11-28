@@ -1,0 +1,37 @@
+# Base classifier config. Values follow the official DID defaults (official_did/common/config.py)
+# unless marked "ours". Experiment configs set `base: base.yaml` and override keys.
+# Any key can also be overridden on the command line:  key=value  (e.g. branch=diffrecon nepoch=2)
+
+# ---- data ----
+feature_root: features/lsun_bedroom   # ours: holds dire/ and diffrecon/, each with train/ val/ test/
+branch: dire                          # dire (first-order Δ) | diffrecon (second-order Δ²)
+datasets: [real, adm]                 # training classes
+datasets_val: [adm]                   # validation generators, paired with real (official: datasets_test)
+datasets_test: [adm]                  # test generators, each paired with real
+batch_size: 128
+num_workers: 8                        # official default 20
+
+# ---- model ----
+model: resnet50                       # resnet50 (official baseline) | resnet50_custom (yours)
+pretrained: true
+init_gain: 0.02
+
+# ---- optimization (official) ----
+optim: adam                           # adam | sgd
+lr: 0.0001
+beta1: 0.9
+nepoch: 400
+earlystop: true                       # on val ACC; on trigger lr /= 10, stop when lr < 1e-6
+earlystop_epoch: 5                    # patience
+save_latest_freq: 2000                # steps
+save_epoch_freq: 20                   # epochs
+
+# ---- fusion (official rule; thresholds: 0.5 = code default, 0.29 = paper setting) ----
+fusion_modes: [ANY, SUP]              # ANY = max(p_dire, p_diff), SUP = min(p_dire, p_diff)
+fusion_thresholds: [0.5, 0.29]
+
+# ---- bookkeeping (ours) ----
+exp_name: null                        # default: <model>_<branch>
+runs_root: runs
+seed: 3407                            # official value; official code never applies it, we do
+test_after_train: true

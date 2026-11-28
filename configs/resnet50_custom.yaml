@@ -1,0 +1,4 @@
+# Your modified ResNet-50 (project/models/custom_resnet.py). Same training recipe as the baseline.
+#   python -m project.train --config configs/resnet50_custom.yaml branch=dire
+base: base.yaml
+model: resnet50_custom

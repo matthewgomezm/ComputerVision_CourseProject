@@ -57,7 +57,7 @@ features/
 FEATURE_ROOT/
 artifacts/
 
-models/
+/models/
 pretrained/
 checkpoints/
 weights/
