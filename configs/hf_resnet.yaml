@@ -1,0 +1,4 @@
+# HF-ResNet. Same training recipe as the baseline.
+#   python -m project.train --config configs/hf_resnet.yaml branch=dire
+base: base.yaml
+model: hf_resnet

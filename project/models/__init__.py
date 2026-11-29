@@ -1,7 +1,7 @@
 """Model registry. Every model maps (B, 3, 224, 224) -> (B, 1) logits.
 
     build_model("resnet50", pretrained=True)         official DID baseline
-    build_model("resnet50_custom", pretrained=True)  your editable version
+    build_model("hf_resnet", pretrained=True)        ours: high-frequency ResNet (hf_resnet.py)
 
 To add another model, write a builder ``fn(pretrained: bool, init_gain: float) -> nn.Module``
 and register it in MODELS.
@@ -11,12 +11,12 @@ from typing import Callable, Dict
 
 import torch.nn as nn
 
-from project.models.custom_resnet import build_resnet50_custom
+from project.models.hf_resnet import build_hf_resnet
 from project.models.official import build_resnet50
 
 MODELS: Dict[str, Callable[..., nn.Module]] = {
     "resnet50": build_resnet50,
-    "resnet50_custom": build_resnet50_custom,
+    "hf_resnet": build_hf_resnet,
 }
 
 

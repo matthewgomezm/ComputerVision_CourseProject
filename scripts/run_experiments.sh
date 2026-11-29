@@ -2,7 +2,7 @@
 # Train + test every model on both branches (Δ = dire, Δ² = diffrecon), then run DID fusion.
 # Results: runs/<model>_<branch>/test/*.csv, runs/<model>_fusion/test/*.csv, and wandb.
 #
-#   MODELS="resnet50 resnet50_custom" \
+#   MODELS="resnet50 hf_resnet" \
 #   EXTRA="feature_root=features/lsun_bedroom datasets_test=[adm,ddpm,iddpm,pndm,ldm,sdv1_new,sdv2,vqdiffusion]" \
 #   scripts/run_experiments.sh
 #
@@ -11,7 +11,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PYTHON="${PYTHON:-${ROOT}/env/bin/python}"
-read -r -a MODELS <<< "${MODELS:-resnet50 resnet50_custom}"
+read -r -a MODELS <<< "${MODELS:-resnet50 hf_resnet}"
 read -r -a BRANCHES <<< "${BRANCHES:-dire diffrecon}"
 read -r -a EXTRA <<< "${EXTRA:-}"
 cd "${ROOT}"

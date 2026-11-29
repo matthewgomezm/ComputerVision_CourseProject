@@ -9,7 +9,7 @@ import torch
 import torchvision.transforms as T
 from PIL import Image
 
-import project  # noqa: F401
+import project
 from project.config import load_config
 from project.data import OFFICIAL_DEFAULTS, eval_cfg, make_data_cfg, train_loader
 from project.models import build_model
@@ -42,24 +42,42 @@ def test_base_yaml_matches_official_training_defaults(monkeypatch):
 
 
 def test_config_inheritance_and_overrides():
-    cfg = load_config(os.path.join(REPO, "configs", "resnet50_custom.yaml"), ["branch=diffrecon", "datasets_test=[adm,sdv1]"])
-    assert cfg.model == "resnet50_custom" and cfg.lr == 0.0001
-    assert cfg.datasets_test == ["adm", "sdv1"] and cfg.exp_name == "resnet50_custom_diffrecon"
+    cfg = load_config(os.path.join(REPO, "configs", "hf_resnet.yaml"), ["branch=diffrecon", "datasets_test=[adm,sdv1]"])
+    assert cfg.model == "hf_resnet" and cfg.lr == 0.0001
+    assert cfg.datasets_test == ["adm", "sdv1"] and cfg.exp_name == "hf_resnet_diffrecon"
     with pytest.raises(ValueError):
         load_config(os.path.join(REPO, "configs", "resnet50.yaml"), ["not_a_key=1"])
 
 
-def test_custom_resnet_starts_identical_to_official():
-    official = build_model("resnet50", pretrained=False)
-    custom = build_model("resnet50_custom", pretrained=False)
-    sd_o, sd_c = official.state_dict(), custom.state_dict()
-    assert {k: v.shape for k, v in sd_o.items()} == {k: v.shape for k, v in sd_c.items()}
-    custom.load_state_dict(sd_o)
-    official.eval(), custom.eval()
+def test_hf_resnet_architecture():
+    from project.models.hf_resnet import FILTERS
+
+    model = build_model("hf_resnet", pretrained=False).eval()
     x = torch.randn(2, 3, 224, 224)
     with torch.no_grad():
-        assert torch.allclose(official(x), custom(x), atol=1e-5)
-    assert custom(x).shape == (2, 1)
+        assert model(x).shape == (2, 1)
+    assert not hasattr(model, "layer4") and not hasattr(model, "maxpool")
+    assert model.conv1.in_channels == 3 + 3 * len(FILTERS)
+    # filters are fixed: a buffer, not a parameter
+    assert "filters.weight" not in dict(model.named_parameters())
+    # about a third of ResNet-50's parameters
+    n_hf = sum(p.numel() for p in model.parameters())
+    n_r50 = sum(p.numel() for p in build_model("resnet50", pretrained=False).parameters())
+    assert 0.25 < n_hf / n_r50 < 0.4
+
+
+def test_filter_bank_is_high_pass():
+    from project.models.hf_resnet import FixedFilterBank
+
+    bank = FixedFilterBank(3)
+    flat = torch.full((1, 3, 32, 32), 0.7)
+    raw = torch.nn.functional.conv2d(flat, bank.weight, padding=1, groups=3)
+    # every kernel sums to zero, so a constant image gives zero response (away from the border)
+    assert raw[..., 2:-2, 2:-2].abs().max() < 1e-6
+    edge = torch.zeros(1, 3, 32, 32)
+    edge[..., 16:] = 1.0
+    raw = torch.nn.functional.conv2d(edge, bank.weight, padding=1, groups=3)
+    assert raw[..., 2:-2, 2:-2].abs().max() > 0.5
 
 
 @pytest.fixture

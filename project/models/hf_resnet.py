@@ -1,29 +1,52 @@
-"""Custom ResNet-50: YOUR editable version of the baseline.
+"""
+Question: diffusion models get the overall picture right but the fine, pixel-level detail
+wrong (too smooth, no sensor noise, upsampling patterns). In the Δ / Δ² maps that shows up
+as high-frequency texture, not as objects. So does a detector built to look only at
+low-level detail match ResNet-50 with about a third of the parameters?
 
-PROVENANCE: starts as a copy of the official DID ResNet-50
-(``official_did/common/networks/resnet.py``, commit 317b36f). Unchanged, it is
-architecturally identical to the baseline (``tests/test_classifier.py`` checks this).
-Every change you make here is your contribution, so results differ from the
-baseline only because of what you change.
-
-How to modify
--------------
-* Change the blocks, the stem (``conv1``/``maxpool``), the stage layout or the head
-  in ``CustomResNet``. ``forward`` must return (B, 1) logits.
-* Pretrained ImageNet weights are loaded for every layer whose name AND shape still
-  match. Layers you add or reshape start from random init. ``build_resnet50_custom``
-  prints how many tensors were loaded or skipped, so you can see what's still pretrained.
-* Keep the input at (B, 3, 224, 224): the official loaders crop to 224.
+  1. Fixed filter bank first (not learned): Laplacian, Sobel-x and Sobel-y, applied to
+     each RGB channel. Their 9 responses are stacked with the 3 input channels, so conv1
+     sees 12 channels.
+     -> show the network the high-frequency clues explicitly.
+  2. No max-pool after the stem: the residual stages run at 2x the resolution
+     (layer1 at 112x112 instead of 56x56).
+     -> early downsampling averages away pixel-level detail.
+  3. No layer4: the deepest, most semantic stage is removed; the head is
+     global average pool -> Linear(1024, 1).
+     -> object-level features should not matter for this task.
 """
 
 from typing import List, Optional
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 import torch.utils.model_zoo as model_zoo
 
-# Same ImageNet weights as the official baseline.
 RESNET50_URL = "https://download.pytorch.org/models/resnet50-19c8e357.pth"
+
+
+FILTERS = {
+    "laplacian": torch.tensor([[0, 1, 0], [1, -4, 1], [0, 1, 0]], dtype=torch.float32),
+    "sobel_x": torch.tensor([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]], dtype=torch.float32),
+    "sobel_y": torch.tensor([[-1, -2, -1], [0, 0, 0], [1, 2, 1]], dtype=torch.float32),
+}
+
+
+class FixedFilterBank(nn.Module):
+    def __init__(self, in_channels: int = 3):
+        super().__init__()
+        bank = torch.stack(list(FILTERS.values())).unsqueeze(1)  # (F, 1, 3, 3)
+        self.in_channels = in_channels
+        self.register_buffer("weight", bank.repeat(in_channels, 1, 1, 1))  # (C*F, 1, 3, 3)
+        self.norm = nn.BatchNorm2d(in_channels * len(FILTERS))
+
+    @property
+    def out_channels(self) -> int:
+        return self.weight.shape[0]
+
+    def forward(self, x):
+        return self.norm(F.conv2d(x, self.weight, padding=1, groups=self.in_channels))
 
 
 def conv3x3(in_planes, out_planes, stride=1):
@@ -60,28 +83,26 @@ class Bottleneck(nn.Module):
         return self.relu(out)
 
 
-class CustomResNet(nn.Module):
-    def __init__(self, block=Bottleneck, layers: List[int] = (3, 4, 6, 3), init_gain: float = 0.02):
+class HFResNet(nn.Module):
+    def __init__(self, block=Bottleneck, layers: List[int] = (3, 4, 6), init_gain: float = 0.02):
         super().__init__()
         self.inplanes = 64
 
-        # ---- stem (EDIT HERE: e.g. stride, kernel size, removing maxpool) ----
-        self.conv1 = nn.Conv2d(3, 64, kernel_size=7, stride=2, padding=3, bias=False)
+        # (1) fixed classical filter bank; conv1 sees image + filter responses
+        self.filters = FixedFilterBank(3)
+        self.conv1 = nn.Conv2d(3 + self.filters.out_channels, 64, kernel_size=7, stride=2, padding=3, bias=False)
         self.bn1 = nn.BatchNorm2d(64)
         self.relu = nn.ReLU(inplace=True)
-        self.maxpool = nn.MaxPool2d(kernel_size=3, stride=2, padding=1)
+        # (2) no max-pool here
 
-        # ---- stages (EDIT HERE: depths, widths, strides, new modules) ----
         self.layer1 = self._make_layer(block, 64, layers[0])
         self.layer2 = self._make_layer(block, 128, layers[1], stride=2)
         self.layer3 = self._make_layer(block, 256, layers[2], stride=2)
-        self.layer4 = self._make_layer(block, 512, layers[3], stride=2)
+        # (3) no layer4
 
-        # ---- head (EDIT HERE) ----
         self.avgpool = nn.AdaptiveAvgPool2d((1, 1))
-        self.fc = nn.Linear(512 * block.expansion, 1)
+        self.fc = nn.Linear(256 * block.expansion, 1)
 
-        # Same init as the official ResNet; the head as in official get_network().
         for m in self.modules():
             if isinstance(m, nn.Conv2d):
                 nn.init.kaiming_normal_(m.weight, mode="fan_out", nonlinearity="relu")
@@ -102,15 +123,15 @@ class CustomResNet(nn.Module):
         layers.extend(block(self.inplanes, planes) for _ in range(1, blocks))
         return nn.Sequential(*layers)
 
-    def forward(self, x, *args):  # *args: the official eval code may pass a meta dict
-        x = self.maxpool(self.relu(self.bn1(self.conv1(x))))
-        x = self.layer4(self.layer3(self.layer2(self.layer1(x))))
+    def forward(self, x, *args):
+        x = torch.cat([x, self.filters(x)], dim=1)
+        x = self.relu(self.bn1(self.conv1(x)))
+        x = self.layer3(self.layer2(self.layer1(x)))
         x = torch.flatten(self.avgpool(x), 1)
         return self.fc(x)
 
 
 def load_matching_weights(model: nn.Module, state_dict: dict, skip_prefixes=("fc.",)):
-    """Copy tensors whose name and shape match. Returns (loaded, skipped) name lists."""
     own = model.state_dict()
     loaded, skipped = [], []
     for name, tensor in state_dict.items():
@@ -125,14 +146,19 @@ def load_matching_weights(model: nn.Module, state_dict: dict, skip_prefixes=("fc
     return loaded, skipped
 
 
-def build_resnet50_custom(pretrained: bool = True, init_gain: float = 0.02) -> nn.Module:
-    model = CustomResNet(init_gain=init_gain)
+def build_hf_resnet(pretrained: bool = True, init_gain: float = 0.02) -> nn.Module:
+    model = HFResNet(init_gain=init_gain)
     if pretrained:
         state = model_zoo.load_url(RESNET50_URL)
-        loaded, skipped = load_matching_weights(model, state)
-        n_own = len([k for k in model.state_dict() if not k.startswith("fc.") and not k.endswith("num_batches_tracked")])
-        print(f"[resnet50_custom] pretrained: loaded {len(loaded)}/{n_own} tensors; "
-              f"{len(skipped)} ImageNet tensors skipped (name/shape changed)")
+        loaded, skipped = load_matching_weights(model, state, skip_prefixes=("fc.", "layer4.", "conv1."))
+        # conv1: ImageNet weights on the 3 image channels, zeros on the filter channels.
+        with torch.no_grad():
+            model.conv1.weight.zero_()
+            model.conv1.weight[:, :3] = state["conv1.weight"]
+        loaded.append("conv1.weight")
+        n_params = sum(p.numel() for p in model.parameters())
+        print(f"[hf_resnet] pretrained: loaded {len(loaded)} ImageNet tensors "
+              f"(conv1 partially); layer4 + fc dropped; {n_params / 1e6:.2f}M parameters")
         if skipped:
-            print("  skipped:", ", ".join(skipped[:10]) + (" ..." if len(skipped) > 10 else ""))
+            print("  unexpected skips:", ", ".join(skipped[:10]))
     return model
